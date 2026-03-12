@@ -1,0 +1,223 @@
+"""Unit tests for TestFilter — no Dart SDK required."""
+
+from __future__ import annotations
+
+import io
+
+from conftest import NO_COLOR, ev
+from dart_test_filter.filter import TestFilter
+
+
+class TestGroupCounting:
+    def test_counts_root_group(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 5}))
+        assert f.total_expected == 5
+
+    def test_ignores_child_groups(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 5}))
+        f.process_event(ev(type="group", group={"id": 1, "parentID": 0, "testCount": 3}))
+        assert f.total_expected == 5
+
+    def test_sums_multiple_root_groups(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 3}))
+        f.process_event(ev(type="group", group={"id": 1, "parentID": None, "testCount": 2}))
+        assert f.total_expected == 5
+
+
+class TestPassingTests:
+    def test_increments_passed(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        assert f.passed == 1
+        assert f.failed == 0
+
+    def test_skipped_test(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success", skipped=True))
+        assert f.skipped == 1
+        assert f.passed == 0
+
+    def test_hidden_tests_are_ignored(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success", hidden=True))
+        assert f.passed == 0
+        assert f.completed == 0
+
+
+class TestFailingTests:
+    def test_increments_failed(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "broken"}))
+        f.process_event(
+            ev(type="error", testID=1, error="Expected: 6\n  Actual: 14", stackTrace="line 27")
+        )
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        assert f.failed == 1
+
+    def test_failure_output_includes_name_and_marker(self, tf):
+        f, buf = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "broken test"}))
+        f.process_event(ev(type="error", testID=1, error="bad", stackTrace=""))
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        output = buf.getvalue()
+        assert "FAIL:" in output
+        assert "broken test" in output
+
+    def test_error_details_in_output(self, tf):
+        f, buf = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "x"}))
+        f.process_event(
+            ev(
+                type="error",
+                testID=1,
+                error="Expected: 6\n  Actual: 14",
+                stackTrace="test.dart:27",
+            )
+        )
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        output = buf.getvalue()
+        assert "Expected: 6" in output
+        assert "Actual: 14" in output
+        assert "test.dart:27" in output
+
+
+class TestSummary:
+    def test_all_passed_summary(self, tf):
+        f, buf = tf
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 2}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        f.process_event(ev(type="testStart", test={"id": 2, "name": "b"}))
+        f.process_event(ev(type="testDone", testID=2, result="success"))
+        f.process_event(ev(type="done", success=True))
+        output = buf.getvalue()
+        assert "2 tests:" in output
+        assert "2 passed" in output
+        assert "0 failed" in output
+
+    def test_mixed_summary(self, tf):
+        f, _ = tf
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 3}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        f.process_event(ev(type="testStart", test={"id": 2, "name": "b"}))
+        f.process_event(ev(type="testDone", testID=2, result="error"))
+        f.process_event(ev(type="testStart", test={"id": 3, "name": "c"}))
+        f.process_event(ev(type="testDone", testID=3, result="success", skipped=True))
+        f.process_event(ev(type="done", success=False))
+        assert f.passed == 1
+        assert f.failed == 1
+        assert f.skipped == 1
+
+
+class TestRunMethod:
+    def test_returns_zero_on_success(self, tf):
+        f, _ = tf
+        events = "\n".join(
+            [
+                ev(type="testStart", test={"id": 1, "name": "a"}),
+                ev(type="testDone", testID=1, result="success"),
+            ]
+        )
+        assert f.run(io.StringIO(events)) == 0
+
+    def test_returns_one_on_failure(self, tf):
+        f, _ = tf
+        events = "\n".join(
+            [
+                ev(type="testStart", test={"id": 1, "name": "a"}),
+                ev(type="testDone", testID=1, result="error"),
+            ]
+        )
+        assert f.run(io.StringIO(events)) == 1
+
+    def test_handles_non_json_lines(self, tf):
+        f, buf = tf
+        events = "\n".join(
+            [
+                "some debug output",
+                ev(type="testStart", test={"id": 1, "name": "a"}),
+                ev(type="testDone", testID=1, result="success"),
+            ]
+        )
+        f.run(io.StringIO(events))
+        assert "some debug output" in buf.getvalue()
+        assert f.passed == 1
+
+    def test_skips_empty_lines(self, tf):
+        f, _ = tf
+        events = "\n".join(
+            [
+                "",
+                ev(type="testStart", test={"id": 1, "name": "a"}),
+                "",
+                ev(type="testDone", testID=1, result="success"),
+                "",
+            ]
+        )
+        f.run(io.StringIO(events))
+        assert f.passed == 1
+
+
+class TestAnsiColorsDetection:
+    def test_no_color_when_not_tty(self):
+        buf = io.StringIO()
+        colors = TestFilter(output=buf).colors
+        assert colors.red == ""
+        assert colors.green == ""
+
+
+class TestReport:
+    def test_report_collects_errors(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, report=True)
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "broken"}))
+        f.process_event(
+            ev(type="error", testID=1, error="Expected: 6\n  Actual: 14", stackTrace="line 27")
+        )
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        assert any("[ERROR] broken" in line for line in f._report_lines)
+        assert any("Expected: 6" in line for line in f._report_lines)
+
+    def test_report_collects_skips(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, report=True)
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "pending"}))
+        f.process_event(ev(type="testDone", testID=1, result="success", skipped=True))
+        assert any("[SKIP]  pending" in line for line in f._report_lines)
+
+    def test_report_writes_log_file(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, report=True)
+        events = "\n".join([
+            ev(type="testStart", test={"id": 1, "name": "bad"}),
+            ev(type="error", testID=1, error="fail", stackTrace=""),
+            ev(type="testDone", testID=1, result="error"),
+            ev(type="done", success=False),
+        ])
+        f.run(io.StringIO(events))
+        log_files = list(tmp_path.glob("*.log"))
+        assert len(log_files) == 1
+        content = log_files[0].read_text()
+        assert "[ERROR] bad" in content
+        assert "1 failed" in content
+
+    def test_no_report_without_flag(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, report=False)
+        events = "\n".join([
+            ev(type="testStart", test={"id": 1, "name": "bad"}),
+            ev(type="error", testID=1, error="fail", stackTrace=""),
+            ev(type="testDone", testID=1, result="error"),
+            ev(type="done", success=False),
+        ])
+        f.run(io.StringIO(events))
+        assert list(tmp_path.glob("*.log")) == []
