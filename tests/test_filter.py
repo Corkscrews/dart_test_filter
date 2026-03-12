@@ -173,6 +173,66 @@ class TestAnsiColorsDetection:
         assert colors.green == ""
 
 
+class TestCiMode:
+    def test_ci_suppresses_intermediate_progress(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 3}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        f.process_event(ev(type="testStart", test={"id": 2, "name": "b"}))
+        f.process_event(ev(type="testDone", testID=2, result="success"))
+        output = buf.getvalue()
+        assert "Running:" not in output
+
+    def test_ci_prints_final_progress(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 2}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        f.process_event(ev(type="testStart", test={"id": 2, "name": "b"}))
+        f.process_event(ev(type="testDone", testID=2, result="success"))
+        output = buf.getvalue()
+        assert "Running: 2/2 (100%)" in output
+
+    def test_ci_output_uses_newline_not_cr(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 1}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        output = buf.getvalue()
+        assert "\r" not in output
+
+    def test_ci_still_prints_failures(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 1}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "broken"}))
+        f.process_event(
+            ev(type="error", testID=1, error="Expected: 6\n  Actual: 14", stackTrace="")
+        )
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        output = buf.getvalue()
+        assert "FAIL:" in output
+        assert "broken" in output
+
+    def test_ci_summary(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 2}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        f.process_event(ev(type="testStart", test={"id": 2, "name": "b"}))
+        f.process_event(ev(type="testDone", testID=2, result="success"))
+        f.process_event(ev(type="done", success=True))
+        output = buf.getvalue()
+        assert "2 tests:" in output
+        assert "2 passed" in output
+        assert "0 failed" in output
+
+
 class TestReport:
     def test_report_collects_errors(self):
         buf = io.StringIO()

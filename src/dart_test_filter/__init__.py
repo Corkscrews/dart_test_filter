@@ -3,7 +3,7 @@
 from dart_test_filter.filter import AnsiColors, TestFilter
 
 __all__ = ["AnsiColors", "TestFilter", "main"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 
 def main() -> None:
@@ -20,7 +20,12 @@ def main() -> None:
         action="store_true",
         help="Write all errors and warnings to a timestamped .log file.",
     )
+    parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="CI-friendly output: suppress live progress, print only failures and summary.",
+    )
     args = parser.parse_args()
 
-    tf = TestFilter(colors=AnsiColors.detect(), report=args.report)
+    tf = TestFilter(colors=AnsiColors.detect(), report=args.report, ci=args.ci)
     sys.exit(tf.run())

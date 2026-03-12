@@ -58,6 +58,7 @@ class TestFilter:
     colors: AnsiColors = field(default_factory=AnsiColors)
     output: TextIO = field(default_factory=lambda: sys.stdout)
     report: bool = False
+    ci: bool = False
 
     total_expected: int = field(default=0, init=False)
     passed: int = field(default=0, init=False)
@@ -198,6 +199,9 @@ class TestFilter:
     # -- progress output -------------------------------------------------------
 
     def _write_progress(self, force: bool = False) -> None:
+        if self.ci and not force:
+            return
+
         now = time.monotonic()
         if not force and now - self._last_progress_time < 0.05:
             return
@@ -205,19 +209,31 @@ class TestFilter:
 
         c = self.colors
         if self.total_expected <= 0:
-            self.output.write(f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}")
+            if self.ci:
+                self.output.write(f"{c.green}Running... Passed: {self.passed}{c.reset}\n")
+            else:
+                self.output.write(f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}")
             self.output.flush()
             return
 
         completed = self.completed
         pct = min(completed * 100 // self.total_expected, 100)
-        parts = [
-            f"\r{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
-            f" | {c.green}Passed: {self.passed}{c.reset}",
-        ]
+        if self.ci:
+            parts = [
+                f"{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
+                f" | {c.green}Passed: {self.passed}{c.reset}",
+            ]
+        else:
+            parts = [
+                f"\r{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
+                f" | {c.green}Passed: {self.passed}{c.reset}",
+            ]
         if self.skipped:
             parts.append(f" | {c.yellow}Skipped: {self.skipped}{c.reset}")
         if self.failed:
             parts.append(f" | {c.red}Failed: {self.failed}{c.reset}")
-        self.output.write(f"{''.join(parts)}{c.clear_eol}")
+        if self.ci:
+            self.output.write(f"{''.join(parts)}\n")
+        else:
+            self.output.write(f"{''.join(parts)}{c.clear_eol}")
         self.output.flush()

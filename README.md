@@ -52,6 +52,27 @@ Or skip activation and use the full path:
 dart test --reporter json | /path/to/dart_test_filter/.venv/bin/dart-test-filter
 ```
 
+### `--ci`
+
+Pass `--ci` for CI-friendly output. Suppresses the live progress bar (which uses `\r` and doesn't render well in CI log viewers) and only prints failures and the final summary:
+
+```bash
+flutter test --reporter json 2>&1 | dart-test-filter --ci
+```
+
+CI output:
+
+```
+FAIL: subtract subtracts two numbers
+  Expected: <6>
+    Actual: <14.0>
+  test/calculator_test.dart 27:7  main.<fn>.<fn>
+
+==================================================
+  50 tests: 48 passed, 1 skipped, 1 failed
+==================================================
+```
+
 ### `--report`
 
 Pass `--report` to write all errors and skipped tests to a timestamped log file:
