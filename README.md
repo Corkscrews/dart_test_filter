@@ -19,6 +19,16 @@ A clean, color-coded test output filter for `dart test` and `flutter test`. Supp
 
 ## Installation
 
+### pipx (recommended)
+
+```bash
+pipx install git+https://github.com/Corkscrews/dart_test_filter.git
+```
+
+This installs `dart-test-filter` globally in an isolated environment. No venv activation needed.
+
+### From source
+
 ```bash
 make install
 ```
@@ -103,7 +113,3 @@ tests/
 └── test_integration.py # End-to-end with dart test
 example/               # Minimal Dart project for integration tests
 ```
-
-## License
-
-MIT
