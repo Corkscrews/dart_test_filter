@@ -54,7 +54,7 @@ dart test --reporter json | /path/to/dart_test_filter/.venv/bin/dart-test-filter
 
 ### `--ci`
 
-Pass `--ci` for CI-friendly output. Suppresses the live progress bar (which uses `\r` and doesn't render well in CI log viewers) and only prints failures and the final summary:
+Pass `--ci` for CI-friendly output. Suppresses the live progress bar (which uses `\r` and doesn't render well in CI log viewers) and collapses verbose dependency-resolution output into a single line. Only failures and the final summary are printed.
 
 ```bash
 flutter test --reporter json 2>&1 | dart-test-filter --ci
@@ -63,6 +63,10 @@ flutter test --reporter json 2>&1 | dart-test-filter --ci
 CI output:
 
 ```
+Resolving dependencies...
+Downloading packages...
+Got dependencies! (52 outdated dependencies hidden)
+
 FAIL: subtract subtracts two numbers
   Expected: <6>
     Actual: <14.0>

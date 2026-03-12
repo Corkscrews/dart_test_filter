@@ -3,7 +3,7 @@
 from dart_test_filter.filter import AnsiColors, TestFilter
 
 __all__ = ["AnsiColors", "TestFilter", "main"]
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 
 def main() -> None:

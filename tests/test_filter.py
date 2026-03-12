@@ -232,6 +232,50 @@ class TestCiMode:
         assert "2 passed" in output
         assert "0 failed" in output
 
+    def test_ci_collapses_dependency_noise(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        dep_lines = [
+            "Resolving dependencies...",
+            "Downloading packages...",
+            "analyzer 8.1.1 (11.0.0 available)",
+            "equatable 2.0.7 (2.0.8 available)",
+            "! win32 5.14.0 (overridden) (6.0.0 available)",
+            "Got dependencies!",
+            "3 packages have newer versions incompatible with dependency constraints.",
+            "Try `flutter pub outdated` for more information.",
+        ]
+        for line in dep_lines:
+            f.process_event(line)
+        output = buf.getvalue()
+        assert "Resolving dependencies..." in output
+        assert "Downloading packages..." in output
+        assert "Got dependencies! (3 outdated dependencies hidden)" in output
+        assert "analyzer" not in output
+        assert "equatable" not in output
+        assert "win32" not in output
+        assert "packages have newer versions" not in output
+        assert "flutter pub outdated" not in output
+
+    def test_ci_passes_deps_through_without_outdated(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=True)
+        f.process_event("Resolving dependencies...")
+        f.process_event("Got dependencies!")
+        output = buf.getvalue()
+        assert "Resolving dependencies..." in output
+        assert "Got dependencies!" in output
+        assert "hidden" not in output
+
+    def test_non_ci_shows_all_dep_lines(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ci=False)
+        f.process_event("analyzer 8.1.1 (11.0.0 available)")
+        f.process_event("Got dependencies!")
+        output = buf.getvalue()
+        assert "analyzer 8.1.1 (11.0.0 available)" in output
+        assert "Got dependencies!" in output
+
 
 class TestReport:
     def test_report_collects_errors(self):

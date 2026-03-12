@@ -68,6 +68,7 @@ class TestFilter:
     _pending_errors: dict[int, list[tuple[str, str]]] = field(default_factory=dict, init=False)
     _report_lines: list[str] = field(default_factory=list, init=False)
     _last_progress_time: float = field(default=0.0, init=False)
+    _suppressed_deps: int = field(default=0, init=False)
 
     @property
     def completed(self) -> int:
@@ -91,8 +92,11 @@ class TestFilter:
             event = json.loads(line)
         except (json.JSONDecodeError, ValueError):
             stripped = line.strip()
-            if stripped and stripped.isprintable():
-                print(stripped, file=self.output)
+            if not stripped or not stripped.isprintable():
+                return
+            if self.ci and self._filter_dep_noise(stripped):
+                return
+            print(stripped, file=self.output)
             return
 
         match event.get("type"):
@@ -195,6 +199,27 @@ class TestFilter:
         with open(filename, "w") as f:
             f.write("\n".join(self._report_lines) + "\n")
         print(f"\nReport written to {filename}", file=self.output)
+
+    # -- CI dependency noise filtering -----------------------------------------
+
+    def _filter_dep_noise(self, line: str) -> bool:
+        """Collapse verbose dependency-resolution output in CI mode. Returns True if handled."""
+        if line.endswith("available)"):
+            self._suppressed_deps += 1
+            return True
+        if line == "Got dependencies!":
+            if self._suppressed_deps > 0:
+                print(
+                    f"Got dependencies! ({self._suppressed_deps} outdated dependencies hidden)",
+                    file=self.output,
+                )
+                self._suppressed_deps = 0
+            else:
+                print(line, file=self.output)
+            return True
+        if "packages have newer versions" in line or "flutter pub outdated" in line:
+            return True
+        return False
 
     # -- progress output -------------------------------------------------------
 
