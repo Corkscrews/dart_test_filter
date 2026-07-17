@@ -1,14 +1,20 @@
-"""Core filtering logic for dart/flutter test JSON reporter output."""
+"""Core filtering logic for dart/flutter test JSON reporter and UI test output."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TextIO
+
+UITEST_PREFIX = "[uitest]"
+_FLUTTER_DRIVE_PREFIX = re.compile(r"^flutter:\s*")
+_EXCEPTION_START = re.compile(r"EXCEPTION CAUGHT|Failure Details:", re.IGNORECASE)
+_EXCEPTION_END = re.compile(r"end of failure|Some tests failed\.?", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -51,7 +57,7 @@ class AnsiColors:
 
 @dataclass
 class TestFilter:
-    """Stateful filter that transforms JSON test events into readable output."""
+    """Stateful filter that transforms JSON / [uitest] events into readable output."""
 
     __test__ = False
 
@@ -59,6 +65,8 @@ class TestFilter:
     output: TextIO = field(default_factory=lambda: sys.stdout)
     report: bool = False
     ci: bool = False
+    ui: bool = False
+    show_all: bool = False
 
     total_expected: int = field(default=0, init=False)
     passed: int = field(default=0, init=False)
@@ -70,20 +78,33 @@ class TestFilter:
     _last_progress_time: float = field(default=0.0, init=False)
     _suppressed_deps: int = field(default=0, init=False)
 
+    # UI protocol state
+    _ui_active: bool = field(default=False, init=False)
+    _ui_summary_printed: bool = field(default=False, init=False)
+    _step_labels: dict[str, str] = field(default_factory=dict, init=False)
+    _suite_labels: dict[str, str] = field(default_factory=dict, init=False)
+    _capturing_exception: bool = field(default=False, init=False)
+
     @property
     def completed(self) -> int:
         return self.passed + self.failed + self.skipped
+
+    @property
+    def _in_ui_mode(self) -> bool:
+        return self.ui or self._ui_active
 
     def run(self, input_stream: TextIO | None = None) -> int:
         """Process all events from *input_stream* (default ``stdin``). Returns exit code."""
         for raw in input_stream or sys.stdin:
             self.process_event(raw)
+        if self._in_ui_mode and not self._ui_summary_printed:
+            self._print_ui_summary()
         if self.report:
             self._write_report()
         return 1 if self.failed > 0 else 0
 
     def process_event(self, raw: str) -> None:
-        """Process a single raw line from the JSON reporter."""
+        """Process a single raw line from the JSON reporter or drive log."""
         line = raw.rstrip("\n")
         if not line:
             return
@@ -91,12 +112,7 @@ class TestFilter:
         try:
             event = json.loads(line)
         except (json.JSONDecodeError, ValueError):
-            stripped = line.strip()
-            if not stripped or not stripped.isprintable():
-                return
-            if self.ci and self._filter_dep_noise(stripped):
-                return
-            print(stripped, file=self.output)
+            self._process_text_line(line)
             return
 
         match event.get("type"):
@@ -111,9 +127,188 @@ class TestFilter:
             case "done":
                 self._on_done(event)
 
-    # -- event handlers --------------------------------------------------------
+    def _process_text_line(self, line: str) -> None:
+        stripped = line.strip()
+        if not stripped or not stripped.isprintable():
+            return
+
+        content = _FLUTTER_DRIVE_PREFIX.sub("", stripped).strip()
+
+        if content.startswith(UITEST_PREFIX):
+            self._ui_active = True
+            self._on_uitest(content)
+            return
+
+        if self._in_ui_mode and not self.show_all:
+            if self._capturing_exception:
+                self._emit_plain(content)
+                if _EXCEPTION_END.search(content):
+                    self._capturing_exception = False
+                return
+            if _EXCEPTION_START.search(content):
+                self._capturing_exception = True
+                self._emit_plain(content)
+                return
+            if self.ci and self._filter_dep_noise(stripped):
+                return
+            return
+
+        if self.ci and self._filter_dep_noise(stripped):
+            return
+        print(stripped, file=self.output)
+
+    def _emit_plain(self, text: str) -> None:
+        print(text, file=self.output)
+
+    # -- [uitest] protocol -----------------------------------------------------
+
+    def _on_uitest(self, content: str) -> None:
+        """Parse ``[uitest] <verb>|<fields...>`` lines."""
+        body = content[len(UITEST_PREFIX) :].strip()
+        if not body:
+            return
+        parts = body.split("|")
+        verb = parts[0].strip().lower()
+
+        match verb:
+            case "suite start":
+                self._ui_suite_start(parts)
+            case "step start":
+                self._ui_step_start(parts)
+            case "step pass":
+                self._ui_step_pass(parts)
+            case "step fail":
+                self._ui_step_fail(parts)
+            case "suite done":
+                self._ui_suite_done(parts)
+            case "note":
+                self._ui_note(parts)
+
+    def _ui_suite_start(self, parts: list[str]) -> None:
+        # suite start|<id>|<label>|<expectedSteps>
+        if len(parts) < 4:
+            return
+        suite_id = parts[1].strip()
+        label = parts[2].strip()
+        try:
+            expected = int(parts[3].strip())
+        except ValueError:
+            return
+        self._suite_labels[suite_id] = label
+        self.total_expected += expected
+        c = self.colors
+        self.output.write(
+            f"\n{c.bold}SUITE:{c.reset} {label} ({expected} steps)\n"
+        )
+        self.output.flush()
+
+    def _ui_step_start(self, parts: list[str]) -> None:
+        # step start|<suiteId>|<stepId>|<label>
+        if len(parts) < 4:
+            return
+        suite_id = parts[1].strip()
+        step_id = parts[2].strip()
+        label = parts[3].strip()
+        key = f"{suite_id}/{step_id}"
+        self._step_labels[key] = label
+        if self.ci:
+            return
+        c = self.colors
+        suite = self._suite_labels.get(suite_id, suite_id)
+        self.output.write(
+            f"\r{c.bold}  → {suite} / {label}{c.reset}{c.clear_eol}\n"
+        )
+        self.output.flush()
+
+    def _ui_step_pass(self, parts: list[str]) -> None:
+        # step pass|<suiteId>|<stepId>
+        if len(parts) < 3:
+            return
+        suite_id = parts[1].strip()
+        step_id = parts[2].strip()
+        key = f"{suite_id}/{step_id}"
+        label = self._step_labels.get(key, step_id)
+        self.passed += 1
+        c = self.colors
+        suite = self._suite_labels.get(suite_id, suite_id)
+        self.output.write(
+            f"{c.green}  ✅ {suite} / {label}{c.reset}\n"
+        )
+        force = self.total_expected > 0 and self.completed >= self.total_expected
+        self._write_progress(force=force)
+
+    def _ui_step_fail(self, parts: list[str]) -> None:
+        # step fail|<suiteId>|<stepId>|<message>
+        if len(parts) < 3:
+            return
+        suite_id = parts[1].strip()
+        step_id = parts[2].strip()
+        message = "|".join(parts[3:]).strip() if len(parts) > 3 else ""
+        key = f"{suite_id}/{step_id}"
+        label = self._step_labels.get(key, step_id)
+        self.failed += 1
+        c = self.colors
+        suite = self._suite_labels.get(suite_id, suite_id)
+        lines = [f"\n{c.red}{c.bold}FAIL:{c.reset} {c.red}{suite} / {label}{c.reset}"]
+        if message:
+            lines.extend(f"{c.red}  {m}{c.reset}" for m in message.split("\n"))
+        self.output.write("\n".join(lines) + "\n")
+        if self.report:
+            self._report_lines.append(f"[ERROR] {suite} / {label}")
+            if message:
+                self._report_lines.extend(f"  {m}" for m in message.split("\n"))
+        force = self.total_expected > 0 and self.completed >= self.total_expected
+        self._write_progress(force=force)
+
+    def _ui_suite_done(self, parts: list[str]) -> None:
+        # suite done|<id> — summary printed at end of stream (or here if last)
+        _ = parts
+        if self.total_expected > 0 and self.completed >= self.total_expected:
+            self._print_ui_summary()
+
+    def _ui_note(self, parts: list[str]) -> None:
+        # note|<suiteId>|<message>
+        if len(parts) < 3:
+            return
+        suite_id = parts[1].strip()
+        message = "|".join(parts[2:]).strip()
+        suite = self._suite_labels.get(suite_id, suite_id)
+        c = self.colors
+        self.output.write(f"{c.yellow}  ℹ {suite}: {message}{c.reset}\n")
+        self.output.flush()
+
+    def _print_ui_summary(self) -> None:
+        if self._ui_summary_printed:
+            return
+        self._ui_summary_printed = True
+        c = self.colors
+        total = self.completed
+        border = c.green if self.failed == 0 else c.red
+        sep = f"{border}{'=' * 50}{c.reset}"
+        unit = "steps" if self._in_ui_mode else "tests"
+        self.output.write(
+            f"\n\n{sep}\n"
+            f"  {c.bold}{total} {unit}:{c.reset}"
+            f" {c.green}{self.passed} passed{c.reset}"
+            f", {c.yellow}{self.skipped} skipped{c.reset}"
+            f", {c.red}{self.failed} failed{c.reset}\n"
+            f"{sep}\n"
+        )
+        if self.report:
+            plain_sep = "=" * 50
+            self._report_lines.extend([
+                "",
+                plain_sep,
+                f"  {total} {unit}: {self.passed} passed, "
+                f"{self.skipped} skipped, {self.failed} failed",
+                plain_sep,
+            ])
+
+    # -- JSON event handlers ---------------------------------------------------
 
     def _on_group(self, event: dict) -> None:
+        if self._in_ui_mode:
+            return
         group = event.get("group", {})
         if group.get("parentID") is None:
             self.total_expected += group.get("testCount", 0)
@@ -137,6 +332,29 @@ class TestFilter:
 
     def _on_test_done(self, event: dict) -> None:
         if event.get("hidden", False):
+            return
+
+        # In UI mode the outer testWidgets is one shell; step protocol owns counts.
+        if self._in_ui_mode:
+            if event.get("result") != "success" and not event.get("skipped", False):
+                # Surface shell failure if no step fail was emitted.
+                if self.failed == 0:
+                    self.failed += 1
+                    name = self._tests.get(event.get("testID"), {}).get("name", "unknown")
+                    c = self.colors
+                    lines = [f"\n{c.red}{c.bold}FAIL:{c.reset} {c.red}{name}{c.reset}"]
+                    for err, stk in self._pending_errors.get(event.get("testID"), []):
+                        if err:
+                            lines.extend(
+                                f"{c.red}  {el}{c.reset}" for el in err.strip().split("\n")
+                            )
+                        if stk:
+                            lines.extend(
+                                f"{c.red}  {sl}{c.reset}" for sl in stk.strip().split("\n")
+                            )
+                    self.output.write("\n".join(lines) + "\n")
+            self._tests.pop(event.get("testID"), None)
+            self._pending_errors.pop(event.get("testID"), None)
             return
 
         c = self.colors
@@ -168,6 +386,9 @@ class TestFilter:
         self._pending_errors.pop(tid, None)
 
     def _on_done(self, event: dict) -> None:
+        if self._in_ui_mode:
+            self._print_ui_summary()
+            return
         c = self.colors
         total = self.completed
         border = c.green if self.failed == 0 else c.red
@@ -237,7 +458,9 @@ class TestFilter:
             if self.ci:
                 self.output.write(f"{c.green}Running... Passed: {self.passed}{c.reset}\n")
             else:
-                self.output.write(f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}")
+                self.output.write(
+                    f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}"
+                )
             self.output.flush()
             return
 

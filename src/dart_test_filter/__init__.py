@@ -3,7 +3,7 @@
 from dart_test_filter.filter import AnsiColors, TestFilter
 
 __all__ = ["AnsiColors", "TestFilter", "main"]
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 
 
 def main() -> None:
@@ -13,7 +13,10 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="dart-test-filter",
-        description="Color-coded test output filter for dart test and flutter test.",
+        description=(
+            "Color-coded test output filter for dart/flutter unit tests "
+            "and UI integration tests ([uitest] protocol)."
+        ),
     )
     parser.add_argument(
         "--report",
@@ -25,7 +28,26 @@ def main() -> None:
         action="store_true",
         help="CI-friendly output: suppress live progress, print only failures and summary.",
     )
+    parser.add_argument(
+        "--ui",
+        action="store_true",
+        help=(
+            "UI integration-test mode: parse [uitest] protocol lines and suppress "
+            "drive/app noise. Also auto-enabled when the first [uitest] line is seen."
+        ),
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Show all non-protocol log lines (disable noise suppression in UI mode).",
+    )
     args = parser.parse_args()
 
-    tf = TestFilter(colors=AnsiColors.detect(), report=args.report, ci=args.ci)
+    tf = TestFilter(
+        colors=AnsiColors.detect(),
+        report=args.report,
+        ci=args.ci,
+        ui=args.ui,
+        show_all=args.all,
+    )
     sys.exit(tf.run())

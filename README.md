@@ -1,16 +1,19 @@
 # dart_test_filter
 
-A clean, color-coded test output filter for `dart test` and `flutter test`. Suppresses noisy JSON reporter logs and replaces them with a live progress line and clear failure details.
+A clean, color-coded test output filter for `dart test`, `flutter test`, and
+`flutter drive` UI / integration tests. Suppresses noisy reporter and app logs
+and replaces them with a live progress line and clear failure details.
 
 ## Features
 
-- Works with both `dart test` and `flutter test`
+- Works with `dart test`, `flutter test`, and UI integration tests (`flutter drive`)
 - Live progress bar with completed/total count and percentage
 - Color-coded output: green for passed, yellow for skipped, red for failed
 - Inline failure details with error messages and stack traces
 - Clean summary banner at the end
 - ANSI color support detection (including Windows)
 - Exits with code `1` when any test fails
+- **UI mode** (`--ui` / auto-detect): parses `[uitest]` protocol lines and hides Dio/HTTP/socket noise
 
 ## Requirements
 
@@ -37,19 +40,52 @@ This creates a `.venv`, installs the package and dev dependencies into it.
 
 ## Usage
 
-Activate the venv once, then use `dart-test-filter` anywhere:
+### Unit tests (JSON reporter)
 
 ```bash
 source .venv/bin/activate
-cd your_dart_project/
 dart test --reporter json | dart-test-filter
 flutter test --reporter json | dart-test-filter
 ```
 
-Or skip activation and use the full path:
+### UI / integration tests (`[uitest]` protocol)
+
+Emit structured lines from Dart (see `UiTestLog` in the host app), then:
 
 ```bash
-dart test --reporter json | /path/to/dart_test_filter/.venv/bin/dart-test-filter
+flutter drive ... 2>&1 | dart-test-filter --ui
+```
+
+`--ui` is also auto-enabled when the first `[uitest]` line appears. Pass `--all`
+to keep raw drive/app logs alongside filtered progress.
+
+Protocol:
+
+```text
+[uitest] suite start|<id>|<label>|<expectedSteps>
+[uitest] step start|<suiteId>|<stepId>|<label>
+[uitest] step pass|<suiteId>|<stepId>
+[uitest] step fail|<suiteId>|<stepId>|<message>
+[uitest] suite done|<id>
+[uitest] note|<suiteId>|<message>
+```
+
+`flutter drive` may prefix lines with `flutter: `; the filter strips that.
+
+Example UI output:
+
+```text
+SUITE: Offline consultation (4 steps)
+  → Offline consultation / Scenario A: full offline
+  ✅ Offline consultation / Scenario A: full offline
+Running: 1/4 (25%) | Passed: 1
+
+FAIL: Offline consultation / Scenario C: online then mid-drop
+  pumpAndSettle timed out
+
+==================================================
+  4 steps: 1 passed, 0 skipped, 1 failed
+==================================================
 ```
 
 ### `--ci`
@@ -58,23 +94,7 @@ Pass `--ci` for CI-friendly output. Suppresses the live progress bar (which uses
 
 ```bash
 flutter test --reporter json 2>&1 | dart-test-filter --ci
-```
-
-CI output:
-
-```
-Resolving dependencies...
-Downloading packages...
-Got dependencies! (52 outdated dependencies hidden)
-
-FAIL: subtract subtracts two numbers
-  Expected: <6>
-    Actual: <14.0>
-  test/calculator_test.dart 27:7  main.<fn>.<fn>
-
-==================================================
-  50 tests: 48 passed, 1 skipped, 1 failed
-==================================================
+flutter drive ... 2>&1 | dart-test-filter --ui --ci
 ```
 
 ### `--report`
@@ -86,7 +106,7 @@ dart test --reporter json | dart-test-filter --report
 # creates 20260312_143022.log
 ```
 
-### Example Output
+### Example unit-test output
 
 ```
 Running: 42/50 (84%) | Passed: 40 | Skipped: 1 | Failed: 1
@@ -115,7 +135,7 @@ make clean            # remove .venv, caches, build artifacts
 
 ## How It Works
 
-The filter reads JSON events from stdin and processes five event types:
+### JSON reporter (unit tests)
 
 | Event       | Action                                      |
 |-------------|---------------------------------------------|
@@ -124,6 +144,15 @@ The filter reads JSON events from stdin and processes five event types:
 | `error`     | Buffers error/stack trace for the test       |
 | `testDone`  | Updates counters, prints failures inline     |
 | `done`      | Prints the final summary banner              |
+
+### `[uitest]` protocol (UI tests)
+
+| Line                         | Action                                      |
+|------------------------------|---------------------------------------------|
+| `suite start`                | Adds expected step count, prints suite header |
+| `step start` / `pass` / `fail` | Updates counters, progress, inline failures |
+| `note`                       | Always printed (even when noise is hidden)  |
+| Flutter `EXCEPTION CAUGHT`   | Captured and printed in filtered UI mode    |
 
 ## Project Structure
 
@@ -135,6 +164,7 @@ src/dart_test_filter/
 tests/
 ├── conftest.py        # Shared fixtures
 ├── test_filter.py     # Unit tests (no Dart SDK needed)
+├── test_ui_filter.py  # [uitest] protocol unit tests
 └── test_integration.py # End-to-end with dart test
 example/               # Minimal Dart project for integration tests
 ```

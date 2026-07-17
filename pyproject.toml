@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dart-test-filter"
-version = "0.1.2"
-description = "A clean, color-coded test output filter for dart test and flutter test."
+version = "0.2.0"
+description = "A clean, color-coded test output filter for dart/flutter unit and UI tests."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
