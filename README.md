@@ -14,7 +14,7 @@ and replaces them with a live progress line and clear failure details.
 - ANSI color support detection (including Windows)
 - Exits with code `1` when any test fails
 - **UI mode** (`--ui` / auto-detect): parses `[uitest]` protocol lines and hides Dio/HTTP/socket noise
-- **ASCII-safe output** (default): avoids multi-byte UTF-8 and `\r` progress that can confuse IDE terminal capture during long runs; use `--unicode` for emoji and carriage-return progress
+- **ASCII-safe output** (default): strips multi-byte UTF-8 from printed output to avoid IDE terminal decode noise during long runs; use `--unicode` for emoji and raw Unicode
 
 ## Requirements
 
@@ -77,7 +77,7 @@ Example UI output:
 
 ```text
 SUITE: Offline consultation (4 steps)
-  → Offline consultation / Scenario A: full offline
+  -> Offline consultation / Scenario A: full offline
   [ok] Offline consultation / Scenario A: full offline
 Running: 1/4 (25%) | Passed: 1
 

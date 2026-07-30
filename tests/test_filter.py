@@ -278,12 +278,12 @@ class TestCiMode:
 
 
 class TestAsciiSafeOutput:
-    def test_default_uses_newline_progress_not_cr(self, tf):
+    def test_default_uses_cr_progress(self, tf):
         f, buf = tf
         f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 1}))
         f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
         f.process_event(ev(type="testDone", testID=1, result="success"))
-        assert "\r" not in buf.getvalue()
+        assert "\r" in buf.getvalue()
         assert "Running: 1/1" in buf.getvalue()
 
     def test_sanitizes_unicode_in_failure_output(self, tf):
@@ -296,13 +296,15 @@ class TestAsciiSafeOutput:
         assert "caf\\xe9" in output
         assert "\\xe9" in output
 
-    def test_unicode_flag_restores_cr_progress(self):
+    def test_unicode_flag_preserves_non_ascii(self):
         buf = io.StringIO()
         f = TestFilter(colors=NO_COLOR, output=buf, ascii_safe=False)
-        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 1}))
-        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
-        f.process_event(ev(type="testDone", testID=1, result="success"))
-        assert "\r" in buf.getvalue()
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "café"}))
+        f.process_event(ev(type="error", testID=1, error="Expected: é", stackTrace=""))
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        output = buf.getvalue()
+        assert "café" in output
+        assert "Expected: é" in output
 
     def test_suppresses_stderr_noise_after_json_stream_starts(self, tf):
         f, buf = tf

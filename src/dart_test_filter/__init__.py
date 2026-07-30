@@ -47,8 +47,8 @@ def main() -> None:
         "--unicode",
         action="store_true",
         help=(
-            "Unicode symbols and \\r progress bar (may trigger IDE terminal decode noise "
-            "during very long runs)."
+            "Use Unicode symbols (emoji) and pass through non-ASCII text "
+            "(may trigger IDE terminal decode noise during very long runs)."
         ),
     )
     args = parser.parse_args()

@@ -100,11 +100,6 @@ class TestFilter:
     def _in_ui_mode(self) -> bool:
         return self.ui or self._ui_active
 
-    @property
-    def _line_progress(self) -> bool:
-        """Newline progress avoids huge \\r scrollback and IDE terminal decode issues."""
-        return self.ci or self.ascii_safe
-
     def _out(self, text: str) -> None:
         if self.ascii_safe:
             text = _to_ascii(text)
@@ -244,11 +239,8 @@ class TestFilter:
         c = self.colors
         suite = self._suite_labels.get(suite_id, suite_id)
         arrow = "->" if self.ascii_safe else "→"
-        if self._line_progress:
-            self._emit_line(f"{c.bold}  {arrow} {suite} / {label}{c.reset}")
-        else:
-            self._out(f"\r{c.bold}  {arrow} {suite} / {label}{c.reset}{c.clear_eol}\n")
-            self.output.flush()
+        self._out(f"\r{c.bold}  {arrow} {suite} / {label}{c.reset}{c.clear_eol}\n")
+        self.output.flush()
 
     def _ui_step_pass(self, parts: list[str]) -> None:
         # step pass|<suiteId>|<stepId>
@@ -485,7 +477,7 @@ class TestFilter:
 
         c = self.colors
         if self.total_expected <= 0:
-            if self._line_progress:
+            if self.ci:
                 self._emit_line(f"{c.green}Running... Passed: {self.passed}{c.reset}")
             else:
                 self._out(f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}")
@@ -494,17 +486,22 @@ class TestFilter:
 
         completed = self.completed
         pct = min(completed * 100 // self.total_expected, 100)
-        parts = [
-            f"{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
-            f" | {c.green}Passed: {self.passed}{c.reset}",
-        ]
+        if self.ci:
+            parts = [
+                f"{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
+                f" | {c.green}Passed: {self.passed}{c.reset}",
+            ]
+        else:
+            parts = [
+                f"\r{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
+                f" | {c.green}Passed: {self.passed}{c.reset}",
+            ]
         if self.skipped:
             parts.append(f" | {c.yellow}Skipped: {self.skipped}{c.reset}")
         if self.failed:
             parts.append(f" | {c.red}Failed: {self.failed}{c.reset}")
-        line = "".join(parts)
-        if self._line_progress:
-            self._emit_line(line)
+        if self.ci:
+            self._emit_line("".join(parts))
         else:
-            self._out(f"\r{line}{c.clear_eol}")
+            self._out(f"{''.join(parts)}{c.clear_eol}")
             self.output.flush()

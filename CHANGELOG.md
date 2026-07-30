@@ -9,14 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- ASCII-safe output by default to avoid multi-byte UTF-8 and large `\r` scrollback confusing IDE terminal capture during long runs.
-- `--unicode` flag to restore emoji symbols, carriage-return progress, and raw Unicode in printed test output.
+- ASCII-safe output by default to avoid multi-byte UTF-8 confusing IDE terminal capture during long runs.
+- `--unicode` flag to restore emoji symbols and raw Unicode in printed test output.
 - Suppression of non-JSON stderr noise after the JSON reporter stream starts (use `--all` to show everything).
 
 ### Changed
 
 - UI step markers use ASCII by default (`[ok]`, `->`, `[i]` instead of ✅, →, ℹ).
-- Progress updates use newline-based lines by default instead of `\r` overwrites.
 
 ## [0.2.0] - 2026-07-17
 
