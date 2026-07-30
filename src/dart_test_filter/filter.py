@@ -55,6 +55,11 @@ class AnsiColors:
         )
 
 
+def _to_ascii(text: str) -> str:
+    """Encode as ASCII so chunked terminal readers never split multi-byte UTF-8."""
+    return text.encode("ascii", "backslashreplace").decode("ascii")
+
+
 @dataclass
 class TestFilter:
     """Stateful filter that transforms JSON / [uitest] events into readable output."""
@@ -67,6 +72,7 @@ class TestFilter:
     ci: bool = False
     ui: bool = False
     show_all: bool = False
+    ascii_safe: bool = True
 
     total_expected: int = field(default=0, init=False)
     passed: int = field(default=0, init=False)
@@ -84,6 +90,7 @@ class TestFilter:
     _step_labels: dict[str, str] = field(default_factory=dict, init=False)
     _suite_labels: dict[str, str] = field(default_factory=dict, init=False)
     _capturing_exception: bool = field(default=False, init=False)
+    _json_mode: bool = field(default=False, init=False)
 
     @property
     def completed(self) -> int:
@@ -92,6 +99,20 @@ class TestFilter:
     @property
     def _in_ui_mode(self) -> bool:
         return self.ui or self._ui_active
+
+    @property
+    def _line_progress(self) -> bool:
+        """Newline progress avoids huge \\r scrollback and IDE terminal decode issues."""
+        return self.ci or self.ascii_safe
+
+    def _out(self, text: str) -> None:
+        if self.ascii_safe:
+            text = _to_ascii(text)
+        self.output.write(text)
+
+    def _emit_line(self, text: str) -> None:
+        self._out(text + "\n")
+        self.output.flush()
 
     def run(self, input_stream: TextIO | None = None) -> int:
         """Process all events from *input_stream* (default ``stdin``). Returns exit code."""
@@ -115,6 +136,7 @@ class TestFilter:
             self._process_text_line(line)
             return
 
+        self._json_mode = True
         match event.get("type"):
             case "group":
                 self._on_group(event)
@@ -153,12 +175,21 @@ class TestFilter:
                 return
             return
 
+        if (
+            not self.show_all
+            and self._json_mode
+            and not self._in_ui_mode
+        ):
+            if self.ci and self._filter_dep_noise(stripped):
+                return
+            return
+
         if self.ci and self._filter_dep_noise(stripped):
             return
-        print(stripped, file=self.output)
+        self._emit_line(stripped)
 
     def _emit_plain(self, text: str) -> None:
-        print(text, file=self.output)
+        self._emit_line(text)
 
     # -- [uitest] protocol -----------------------------------------------------
 
@@ -197,10 +228,7 @@ class TestFilter:
         self._suite_labels[suite_id] = label
         self.total_expected += expected
         c = self.colors
-        self.output.write(
-            f"\n{c.bold}SUITE:{c.reset} {label} ({expected} steps)\n"
-        )
-        self.output.flush()
+        self._emit_line(f"\n{c.bold}SUITE:{c.reset} {label} ({expected} steps)")
 
     def _ui_step_start(self, parts: list[str]) -> None:
         # step start|<suiteId>|<stepId>|<label>
@@ -215,10 +243,12 @@ class TestFilter:
             return
         c = self.colors
         suite = self._suite_labels.get(suite_id, suite_id)
-        self.output.write(
-            f"\r{c.bold}  → {suite} / {label}{c.reset}{c.clear_eol}\n"
-        )
-        self.output.flush()
+        arrow = "->" if self.ascii_safe else "→"
+        if self._line_progress:
+            self._emit_line(f"{c.bold}  {arrow} {suite} / {label}{c.reset}")
+        else:
+            self._out(f"\r{c.bold}  {arrow} {suite} / {label}{c.reset}{c.clear_eol}\n")
+            self.output.flush()
 
     def _ui_step_pass(self, parts: list[str]) -> None:
         # step pass|<suiteId>|<stepId>
@@ -231,9 +261,8 @@ class TestFilter:
         self.passed += 1
         c = self.colors
         suite = self._suite_labels.get(suite_id, suite_id)
-        self.output.write(
-            f"{c.green}  ✅ {suite} / {label}{c.reset}\n"
-        )
+        mark = "[ok]" if self.ascii_safe else "✅"
+        self._emit_line(f"{c.green}  {mark} {suite} / {label}{c.reset}")
         force = self.total_expected > 0 and self.completed >= self.total_expected
         self._write_progress(force=force)
 
@@ -252,7 +281,7 @@ class TestFilter:
         lines = [f"\n{c.red}{c.bold}FAIL:{c.reset} {c.red}{suite} / {label}{c.reset}"]
         if message:
             lines.extend(f"{c.red}  {m}{c.reset}" for m in message.split("\n"))
-        self.output.write("\n".join(lines) + "\n")
+        self._emit_line("\n".join(lines))
         if self.report:
             self._report_lines.append(f"[ERROR] {suite} / {label}")
             if message:
@@ -274,8 +303,8 @@ class TestFilter:
         message = "|".join(parts[2:]).strip()
         suite = self._suite_labels.get(suite_id, suite_id)
         c = self.colors
-        self.output.write(f"{c.yellow}  ℹ {suite}: {message}{c.reset}\n")
-        self.output.flush()
+        mark = "[i]" if self.ascii_safe else "ℹ"
+        self._emit_line(f"{c.yellow}  {mark} {suite}: {message}{c.reset}")
 
     def _print_ui_summary(self) -> None:
         if self._ui_summary_printed:
@@ -286,7 +315,7 @@ class TestFilter:
         border = c.green if self.failed == 0 else c.red
         sep = f"{border}{'=' * 50}{c.reset}"
         unit = "steps" if self._in_ui_mode else "tests"
-        self.output.write(
+        self._out(
             f"\n\n{sep}\n"
             f"  {c.bold}{total} {unit}:{c.reset}"
             f" {c.green}{self.passed} passed{c.reset}"
@@ -294,6 +323,7 @@ class TestFilter:
             f", {c.red}{self.failed} failed{c.reset}\n"
             f"{sep}\n"
         )
+        self.output.flush()
         if self.report:
             plain_sep = "=" * 50
             self._report_lines.extend([
@@ -352,7 +382,7 @@ class TestFilter:
                             lines.extend(
                                 f"{c.red}  {sl}{c.reset}" for sl in stk.strip().split("\n")
                             )
-                    self.output.write("\n".join(lines) + "\n")
+                    self._emit_line("\n".join(lines))
             self._tests.pop(event.get("testID"), None)
             self._pending_errors.pop(event.get("testID"), None)
             return
@@ -377,7 +407,7 @@ class TestFilter:
                     lines.extend(f"{c.red}  {el}{c.reset}" for el in err.strip().split("\n"))
                 if stk:
                     lines.extend(f"{c.red}  {sl}{c.reset}" for sl in stk.strip().split("\n"))
-            self.output.write("\n".join(lines) + "\n")
+            self._emit_line("\n".join(lines))
 
         force = self.total_expected > 0 and self.completed >= self.total_expected
         self._write_progress(force=force)
@@ -393,7 +423,7 @@ class TestFilter:
         total = self.completed
         border = c.green if self.failed == 0 else c.red
         sep = f"{border}{'=' * 50}{c.reset}"
-        self.output.write(
+        self._out(
             f"\n\n{sep}\n"
             f"  {c.bold}{total} tests:{c.reset}"
             f" {c.green}{self.passed} passed{c.reset}"
@@ -401,6 +431,7 @@ class TestFilter:
             f", {c.red}{self.failed} failed{c.reset}\n"
             f"{sep}\n"
         )
+        self.output.flush()
 
         if self.report:
             plain_sep = "=" * 50
@@ -419,7 +450,7 @@ class TestFilter:
         filename = f"{ts}.log"
         with open(filename, "w") as f:
             f.write("\n".join(self._report_lines) + "\n")
-        print(f"\nReport written to {filename}", file=self.output)
+        self._emit_line(f"\nReport written to {filename}")
 
     # -- CI dependency noise filtering -----------------------------------------
 
@@ -430,13 +461,12 @@ class TestFilter:
             return True
         if line == "Got dependencies!":
             if self._suppressed_deps > 0:
-                print(
-                    f"Got dependencies! ({self._suppressed_deps} outdated dependencies hidden)",
-                    file=self.output,
+                self._emit_line(
+                    f"Got dependencies! ({self._suppressed_deps} outdated dependencies hidden)"
                 )
                 self._suppressed_deps = 0
             else:
-                print(line, file=self.output)
+                self._emit_line(line)
             return True
         if "packages have newer versions" in line or "flutter pub outdated" in line:
             return True
@@ -455,33 +485,26 @@ class TestFilter:
 
         c = self.colors
         if self.total_expected <= 0:
-            if self.ci:
-                self.output.write(f"{c.green}Running... Passed: {self.passed}{c.reset}\n")
+            if self._line_progress:
+                self._emit_line(f"{c.green}Running... Passed: {self.passed}{c.reset}")
             else:
-                self.output.write(
-                    f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}"
-                )
-            self.output.flush()
+                self._out(f"\r{c.green}Running... Passed: {self.passed}{c.reset}{c.clear_eol}")
+                self.output.flush()
             return
 
         completed = self.completed
         pct = min(completed * 100 // self.total_expected, 100)
-        if self.ci:
-            parts = [
-                f"{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
-                f" | {c.green}Passed: {self.passed}{c.reset}",
-            ]
-        else:
-            parts = [
-                f"\r{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
-                f" | {c.green}Passed: {self.passed}{c.reset}",
-            ]
+        parts = [
+            f"{c.bold}Running: {completed}/{self.total_expected} ({pct}%){c.reset}",
+            f" | {c.green}Passed: {self.passed}{c.reset}",
+        ]
         if self.skipped:
             parts.append(f" | {c.yellow}Skipped: {self.skipped}{c.reset}")
         if self.failed:
             parts.append(f" | {c.red}Failed: {self.failed}{c.reset}")
-        if self.ci:
-            self.output.write(f"{''.join(parts)}\n")
+        line = "".join(parts)
+        if self._line_progress:
+            self._emit_line(line)
         else:
-            self.output.write(f"{''.join(parts)}{c.clear_eol}")
-        self.output.flush()
+            self._out(f"\r{line}{c.clear_eol}")
+            self.output.flush()

@@ -277,6 +277,60 @@ class TestCiMode:
         assert "Got dependencies!" in output
 
 
+class TestAsciiSafeOutput:
+    def test_default_uses_newline_progress_not_cr(self, tf):
+        f, buf = tf
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 1}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        assert "\r" not in buf.getvalue()
+        assert "Running: 1/1" in buf.getvalue()
+
+    def test_sanitizes_unicode_in_failure_output(self, tf):
+        f, buf = tf
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "café"}))
+        f.process_event(ev(type="error", testID=1, error="Expected: é", stackTrace=""))
+        f.process_event(ev(type="testDone", testID=1, result="error"))
+        output = buf.getvalue()
+        assert "café" not in output
+        assert "caf\\xe9" in output
+        assert "\\xe9" in output
+
+    def test_unicode_flag_restores_cr_progress(self):
+        buf = io.StringIO()
+        f = TestFilter(colors=NO_COLOR, output=buf, ascii_safe=False)
+        f.process_event(ev(type="group", group={"id": 0, "parentID": None, "testCount": 1}))
+        f.process_event(ev(type="testStart", test={"id": 1, "name": "a"}))
+        f.process_event(ev(type="testDone", testID=1, result="success"))
+        assert "\r" in buf.getvalue()
+
+    def test_suppresses_stderr_noise_after_json_stream_starts(self, tf):
+        f, buf = tf
+        events = "\n".join(
+            [
+                ev(type="testStart", test={"id": 1, "name": "a"}),
+                "flutter: ╔╣ Request ║ POST",
+                ev(type="testDone", testID=1, result="success"),
+            ]
+        )
+        f.run(io.StringIO(events))
+        assert "Request" not in buf.getvalue()
+        assert f.passed == 1
+
+    def test_show_all_keeps_stderr_after_json_stream_starts(self, tf):
+        f, buf = tf
+        f.show_all = True
+        events = "\n".join(
+            [
+                ev(type="testStart", test={"id": 1, "name": "a"}),
+                "flutter: ╔╣ Request ║ POST",
+                ev(type="testDone", testID=1, result="success"),
+            ]
+        )
+        f.run(io.StringIO(events))
+        assert "Request" in buf.getvalue()
+
+
 class TestReport:
     def test_report_collects_errors(self):
         buf = io.StringIO()

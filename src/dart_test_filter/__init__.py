@@ -3,7 +3,7 @@
 from dart_test_filter.filter import AnsiColors, TestFilter
 
 __all__ = ["AnsiColors", "TestFilter", "main"]
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 def main() -> None:
@@ -39,7 +39,17 @@ def main() -> None:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Show all non-protocol log lines (disable noise suppression in UI mode).",
+        help=(
+            "Show all non-protocol log lines (disable noise suppression in UI / JSON mode)."
+        ),
+    )
+    parser.add_argument(
+        "--unicode",
+        action="store_true",
+        help=(
+            "Unicode symbols and \\r progress bar (may trigger IDE terminal decode noise "
+            "during very long runs)."
+        ),
     )
     args = parser.parse_args()
 
@@ -49,5 +59,6 @@ def main() -> None:
         ci=args.ci,
         ui=args.ui,
         show_all=args.all,
+        ascii_safe=not args.unicode,
     )
     sys.exit(tf.run())
